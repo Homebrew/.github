@@ -146,6 +146,7 @@ updates:
   - package-ecosystem: uv
     directories:
       - /
+      - /Library/Homebrew/attestation/tuf/
       - /Library/Homebrew/formula-analytics/
     schedule:
       interval: weekly
