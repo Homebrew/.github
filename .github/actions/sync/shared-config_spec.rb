@@ -727,12 +727,36 @@ RSpec.describe "shared configuration sync" do
   context "with public docs syncing to private" do
     let(:repository) { "forward/private" }
 
-    it "replaces existing Markdown with the brew source" do
-      write "docs/FAQ.md", "Private version\n"
+    # brew has no `.markdown` docs, so use a minimal brew fixture that does.
+    let(:brew_repository) do
+      source = super()
+      (workdir/"brew/docs").mkpath
+      %w[.github .vale.ini Library docs/.rubocop.yml].each do |path|
+        FileUtils.ln_s source/path, workdir/"brew/#{path}"
+      end
+      workdir/"brew"
+    end
+
+    it "preserves existing Markdown, updates other docs files, and is idempotent" do
+      %w[Shared.md Shared.markdown Rakefile].each do |name|
+        write "docs/#{name}", "# Public version\n", directory: brew_repository
+        write "docs/#{name}", "# Private version\n"
+      end
       commit_fixture
       sync_target
-      expect((target/"docs/FAQ.md").read).to eq((brew_repository/"docs/FAQ.md").read)
+      %w[md markdown].each do |extension|
+        expect((target/"docs/Shared.#{extension}").read).to eq("# Private version\n")
+      end
+      expect((target/"docs/Rakefile").read).to eq("# Public version\n")
+      expect_idempotent_sync
     end
+  end
+
+  it "replaces existing Markdown with the brew source in other repositories" do
+    write "docs/FAQ.md", "Local version\n"
+    commit_fixture
+    sync_target
+    expect((target/"docs/FAQ.md").read).to eq((brew_repository/"docs/FAQ.md").read)
   end
 
   it "preserves a custom Ruby requirement" do

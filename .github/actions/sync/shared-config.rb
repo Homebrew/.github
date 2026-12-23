@@ -344,6 +344,8 @@ puts "Detecting changes…"
       target_docs_path = target_path/docs_path_subpath
       markdown = [".md", ".markdown"].include?(docs_path.extname)
       next if repository_name == "brew" && !markdown
+      # private is the source for shared Markdown docs, so never overwrite its copies with brew's.
+      next if repository_name == "private" && markdown
       next if docs_path.extname == ".png"
       next if markdown && !target_docs_path.exist?
       next if target_docs_path.to_s.include?("vendor")
