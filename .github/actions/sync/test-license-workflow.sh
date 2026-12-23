@@ -17,7 +17,12 @@ check = steps.find { |step| step["name"] == "Check licences" }
 abort "Workflow must run the tested script" unless check.fetch("run") == "bash .github/scripts/check-licenses.sh"
 paths = workflow.fetch("on") { workflow.fetch(true) }.fetch("pull_request").fetch("paths")
 abort "Missing script PR trigger" unless paths.include?(".github/scripts/check-licenses.sh")
-cache = steps.find { |step| step["name"] == "Cache git-pkgs licence metadata" }.fetch("with").fetch("key")
+cache_step = steps.find { |step| step["name"] == "Cache git-pkgs licence metadata" }.fetch("with")
+cache = cache_step.fetch("key")
+version = "${{ steps.git-pkgs.outputs.version }}-"
+[cache, *cache_step.fetch("restore-keys").lines].each do |key|
+  abort "Missing git-pkgs version in cache key: #{key}" unless key.include?(version)
+end
 %w[Package.swift Package.resolved].each do |filename|
   abort "Missing Swift PR trigger: #{filename}" unless paths.include?("**/#{filename}")
   abort "Missing Swift cache input: #{filename}" unless cache.include?("'**/#{filename}'")
