@@ -143,6 +143,7 @@ jobs:
           token: ${{ secrets.HOMEBREW_DOTGITHUB_WORKFLOW_TOKEN || github.token }}
           persist-credentials: false
           sparse-checkout: docs
+          fetch-depth: 0 # The docs sync compares when each file was last edited.
 
       - name: Clone target repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,6 +151,9 @@ jobs:
           repository: ${{ matrix.repo }}
           path: target/${{ matrix.repo }}
           token: ${{ secrets.HOMEBREW_DOTGITHUB_WORKFLOW_TOKEN || github.token }}
+          # The docs sync compares when each file was last edited in these repositories.
+          # These are strings as the number 0 would be falsy here.
+          fetch-depth: ${{ contains(fromJson('["Homebrew/brew", "Homebrew/private"]'), matrix.repo) && '0' || '1' }}
           # Intentioanlly persisted to allow `git push` below.
           persist-credentials: true
 

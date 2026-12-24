@@ -64,6 +64,24 @@ def keep_newer_action_pins(contents, target_path)
       "#{match[:quote]}#{match[:comment]}#{newest[:version]}"
   end
 end
+
+# When a person's last edit to a file landed on the checked out branch, or 0 if none has.
+# Merges of the sync's own pull requests only copy edits made in the other repository, so they don't count.
+def last_edited_at(repository_path, file)
+  shallow, err, status = Open3.capture3("git", "-C", repository_path.to_s, "rev-parse", "--is-shallow-repository")
+  raise err unless status.success?
+
+  # A shallow clone's oldest commit looks like an edit to every file.
+  abort "#{repository_path} must have its full Git history to compare edits" if shallow.chomp != "false"
+
+  out, err, status = Open3.capture3(
+    "git", "-C", repository_path.to_s, "log", "-1", "--first-parent", "--format=%ct", "--invert-grep",
+    "--grep=^Synchronize shared configuration", "--grep=: update to match main configuration$", "--", file
+  )
+  raise err unless status.success?
+
+  out.to_i
+end
 # rubocop:enable Style/TopLevelMethodDefinition
 
 if ARGV[0].to_s.empty? || ARGV[1].to_s.empty? || ARGV[4]
@@ -344,11 +362,17 @@ puts "Detecting changes…"
       target_docs_path = target_path/docs_path_subpath
       markdown = [".md", ".markdown"].include?(docs_path.extname)
       next if repository_name == "brew" && !markdown
-      # private is the source for shared Markdown docs, so never overwrite its copies with brew's.
-      next if repository_name == "private" && markdown
       next if docs_path.extname == ".png"
       next if markdown && !target_docs_path.exist?
       next if target_docs_path.to_s.include?("vendor")
+
+      # People edit shared Markdown docs in both brew and private, so the newest edit wins.
+      if markdown && %w[brew private].include?(repository_name)
+        next if FileUtils.identical?(docs_path, target_docs_path)
+
+        file = "#{docs}/#{docs_path_subpath}"
+        next if last_edited_at(source_docs.dirname, file) <= last_edited_at(target_directory_path, file)
+      end
 
       target_docs_path.dirname.mkpath
 

@@ -43,17 +43,35 @@ module SharedConfigHelpers
     output
   end
 
-  def git(*args, directory: target)
-    successful_command("git", "-C", directory.to_s, *args).chomp
+  def git(*args, directory: target, **options)
+    successful_command("git", "-C", directory.to_s, *args, **options).chomp
   end
 
   def tracked_templates(pattern)
     git("ls-files").lines(chomp: true).grep(pattern)
   end
 
-  def commit_fixture(directory: target)
+  def commit_fixture(directory: target, day: 1)
     git("add", "--all", directory:)
-    git("commit", "--quiet", "--message", "Fixture", directory:)
+    git("commit", "--quiet", "--message", "Fixture", directory:, env: committed_on(day))
+  end
+
+  def committed_on(day)
+    { "GIT_COMMITTER_DATE" => "2026-01-0#{day}T00:00:00Z" }
+  end
+
+  def edit_shared_doc(contents, day:, directory: target)
+    write("docs/Shared.md", contents, directory:)
+    commit_fixture(directory:, day:)
+  end
+
+  # Commit an edit on the first day but merge its pull request later.
+  def merge_shared_doc(contents, title:, day:)
+    git("switch", "--quiet", "--create", "topic")
+    edit_shared_doc(contents, day: 1)
+    git("switch", "--quiet", "-")
+    git("merge", "--quiet", "--no-ff", "--message", "Merge pull request #1 from Homebrew/topic\n\n#{title}", "topic",
+        env: committed_on(day))
   end
 
   def sync_target(*args, directory: target, **options)
@@ -691,12 +709,67 @@ RSpec.describe "shared configuration sync" do
     end
   end
 
+  shared_examples "the newest edit to a shared doc wins" do
+    let(:shared_doc) { target/"docs/Shared.md" }
+
+    before do
+      prepare_target(source)
+      edit_shared_doc "Original\n", day: 1, directory: source
+      edit_shared_doc "Original\n", day: 1
+    end
+
+    it "copies a newer edit from the source, repeatedly" do
+      edit_shared_doc "Older\n", day: 2
+      edit_shared_doc "Newer\n", day: 3, directory: source
+      sync_target(*source_args)
+      expect(shared_doc.read).to eq("Newer\n")
+      expect_idempotent_sync(*source_args)
+    end
+
+    it "keeps a newer edit in the target" do
+      edit_shared_doc "Older\n", day: 2, directory: source
+      edit_shared_doc "Newer\n", day: 3
+      sync_target(*source_args)
+      expect(shared_doc.read).to eq("Newer\n")
+    end
+
+    it "goes by when a pull request was merged, not when its edit was committed" do
+      merge_shared_doc "Merged last\n", title: "Edit shared doc", day: 3
+      edit_shared_doc "Merged first\n", day: 2, directory: source
+      sync_target(*source_args)
+      expect(shared_doc.read).to eq("Merged last\n")
+    end
+
+    it "does not count a merged sync as an edit" do
+      merge_shared_doc "Synced\n", title: "Synchronize shared configuration", day: 3
+      edit_shared_doc "Edited\n", day: 2, directory: source
+      sync_target(*source_args)
+      expect(shared_doc.read).to eq("Edited\n")
+    end
+
+    it "fails without the full history of the source" do
+      edit_shared_doc "Newer\n", day: 2, directory: source
+      head = git("rev-parse", "HEAD", directory: source)
+      (source/".git/shallow").write("#{head}\n")
+      output, status = run_command(RbConfig.ruby, ".github/actions/sync/shared-config.rb",
+                                   target.to_s, brew_repository.to_s, *source_args)
+      expect(status).not_to be_success, output
+      expect(output).to include("#{source} must have its full Git history")
+      expect(shared_doc.read).to eq("Original\n")
+    end
+  end
+
   context "with private docs syncing to brew" do
     let(:repository) { "private-docs/brew" }
+    let(:source) { workdir/"private" }
+    let(:source_args) { ["", source.to_s] }
+
+    it_behaves_like "the newest edit to a shared doc wins"
 
     it "updates existing Markdown, preserves public-only files and configuration, and is idempotent" do
       private_docs = workdir/"private/docs"
       (private_docs/"nested").mkpath
+      prepare_target(private_docs.parent)
       write "docs/nested/Shared.md", "Public version\n"
       write "docs/nested/Shared.markdown", "Public version\n"
       write "docs/Public.md", "Public only\n"
@@ -710,6 +783,7 @@ RSpec.describe "shared configuration sync" do
         (private_docs/"Private.#{extension}").write("Private only\n")
       end
       commit_fixture
+      commit_fixture directory: private_docs.parent, day: 2
       sync_target "", private_docs.parent.to_s
       %w[md markdown].each do |extension|
         expect((target/"docs/nested/Shared.#{extension}").read)
@@ -727,28 +801,25 @@ RSpec.describe "shared configuration sync" do
   context "with public docs syncing to private" do
     let(:repository) { "forward/private" }
 
-    # brew has no `.markdown` docs, so use a minimal brew fixture that does.
-    let(:brew_repository) do
-      source = super()
-      (workdir/"brew/docs").mkpath
-      %w[.github .vale.ini Library docs/.rubocop.yml].each do |path|
-        FileUtils.ln_s source/path, workdir/"brew/#{path}"
+    it_behaves_like "the newest edit to a shared doc wins" do
+      let(:source) { workdir/"brew" }
+      let(:source_args) { [] }
+      # Use a minimal brew fixture so these examples control the history of its docs.
+      let(:brew_repository) do
+        brew = super()
+        %w[.github .vale.ini Library docs/.rubocop.yml].each do |path|
+          (source/path).dirname.mkpath
+          FileUtils.ln_s brew/path, source/path
+        end
+        source
       end
-      workdir/"brew"
     end
 
-    it "preserves existing Markdown, updates other docs files, and is idempotent" do
-      %w[Shared.md Shared.markdown Rakefile].each do |name|
-        write "docs/#{name}", "# Public version\n", directory: brew_repository
-        write "docs/#{name}", "# Private version\n"
-      end
+    it "replaces docs files other than Markdown" do
+      write "docs/Rakefile", "# Private version\n"
       commit_fixture
       sync_target
-      %w[md markdown].each do |extension|
-        expect((target/"docs/Shared.#{extension}").read).to eq("# Private version\n")
-      end
-      expect((target/"docs/Rakefile").read).to eq("# Public version\n")
-      expect_idempotent_sync
+      expect((target/"docs/Rakefile").read).to eq((brew_repository/"docs/Rakefile").read)
     end
   end
 
