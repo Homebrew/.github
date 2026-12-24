@@ -30,15 +30,17 @@ Homebrew is a rolling release package manager. This means:
 
 Homebrew protects the integrity of Homebrew-maintained code, official formula and cask metadata, official bottle metadata, checksum verification, update and install logic, CI and release infrastructure, build sandboxing and credential filtering.
 
-Security issues are defects in Homebrew-maintained code or infrastructure that let an attacker violate those guarantees without already controlling the user's account, local machine, maintainer account, command line, environment, configuration, third-party tap, mirror, wrapper or repository.
+Security issues are defects in Homebrew-maintained code or infrastructure that let an attacker violate those guarantees without already controlling the user's account, local machine, maintainer account, command line, environment or configuration.
 
-Homebrew is designed around a single-user machine security boundary. Homebrew assumes the user running `brew` controls and trusts their own account, Homebrew prefix, cache, configuration, taps and shell environment. Shared multi-user Homebrew installations are unsupported and outside Homebrew's security boundary.
+Homebrew is designed around a single-user machine security boundary. Homebrew assumes the user running `brew` controls and trusts their own account, Homebrew prefix, cache, configuration, tap trust settings and shell environment. Shared multi-user Homebrew installations are unsupported and outside Homebrew's security boundary.
 
 Running any `brew` command with `sudo` trusts the Homebrew prefix owner and anyone else who can modify Homebrew's code to run arbitrary code as root. They can change `bin/brew` or the code it loads before a later invocation with `sudo`, including before command-specific checks or switching users. This trust also applies to commands that only display information or subsequently run as another account. For example, if the owner adds `rm -rf /path/to/data` to `bin/brew`, the next `sudo brew ...` will run that deletion as root. Changing ownership of selected paths does not remove this trust in accounts that can still modify Homebrew itself.
 
 Homebrew necessarily executes third-party software chosen by the user. Formulae and casks may run upstream build systems, installers and post-install commands. External taps, mirrors, wrappers and repositories configured by the user are trusted at the level the user granted them.
 
-Installing from a tap is a trust decision for that tap. A tap can provide formulae, casks, external commands and tap metadata that install or run software, so using a tap means trusting its authors for those files.
+Adding a third-party tap with `brew tap` or inspecting it with `brew tap-info` grants no trust. With the default settings, neither command should run code from an untrusted formula, cask or external command. Please report any such execution privately.
+
+Installing a formula or cask by its fully qualified name trusts only that item. Running `brew trust user/repository` trusts the whole tap. In both cases, [tap trust](https://docs.brew.sh/Tap-Trust) extends to future changes and allows Homebrew to run the trusted code with the user's privileges.
 
 Homebrew's boundary for upstream software is the `brew`-managed install, post-install and test execution path. Escapes from Homebrew's intended sandboxing or credential filtering in those phases may be security issues. Once a user chooses to run installed upstream software, directly or through a Homebrew command, sandboxing and trusting that software is the user's responsibility.
 
@@ -55,9 +57,11 @@ Examples of in-scope security issues include:
 - bypassing Homebrew's checksum or integrity checks for downloaded files
 - running attacker-chosen code through Homebrew's trusted update or release paths, or through installation of formulae, casks or external commands from official Homebrew taps
 - leaking credentials that Homebrew intentionally filters from builds or subprocesses
+- [exposing credentials to other local users through process arguments](https://github.com/Homebrew/brew/security/advisories/GHSA-84q2-jjp3-fc73)
 - escaping Homebrew's documented build sandbox or permission hardening
 - tampering with official Homebrew metadata, bottles, releases or CI outputs
 - silently treating an untrusted tap, mirror, wrapper, fork or repository as an official Homebrew source
+- bypassing tap trust to load an untrusted formula, cask or external command
 - escaping Homebrew's intended install, post-install or test sandboxing on supported configurations
 
 ## Not Security Issues
@@ -68,13 +72,27 @@ The following do not constitute security vulnerabilities in Homebrew:
 
 A bug triggered only by convincing a user or CI job to run a crafted `brew` command, pass crafted arguments, set crafted environment variables, edit local configuration or execute an attacker-controlled script is not a security issue. An attacker who can control those inputs can already instruct Homebrew to install or run arbitrary software.
 
+For example, choosing to run `brew bundle check` on a `Brewfile` authorises Homebrew to evaluate it as Ruby, even when it installs nothing.
+
+### CI Logs and Workflow Permissions
+
+Contributors can change what their tests print, including text that GitHub Actions displays as warnings or errors. Misleading output alone is not a security issue. Report it privately if a contributor can use that output to bypass a required check or change what Homebrew publishes.
+
+A workflow's declared permissions alone do not show that a contributor can use them. Explain who can trigger the job, whose code it runs and what that code can access. For example, [untrusted code gaining access to a workflow's credentials](https://github.com/Homebrew/brew/security/advisories/GHSA-873v-w6p6-9mfg) is in scope.
+
 ### Third-Party Taps, Mirrors, Wrappers or Repositories
 
-A bug that depends on using an untrusted tap, mirror, wrapper, fork, checkout or repository is not a Homebrew security issue unless Homebrew's own code silently treats it as official or bypasses a documented protection. Users who configure these sources grant them trust outside Homebrew's security boundary, including trust in the tap author's formulae, casks, external commands and tap metadata. As [Tap Trust](https://docs.brew.sh/Tap-Trust) explains, trusting a third-party tap means accepting that its code runs with your user's privileges, so vulnerabilities that only affect a malicious or compromised third-party tap should be reported to that tap rather than Homebrew.
+A bug that depends on using a third-party tap, mirror, wrapper, fork, checkout or repository is not a Homebrew security issue unless Homebrew's own code silently treats it as official or bypasses a documented protection. For example, `brew info` can evaluate Ruby from a formula the user has trusted. Report vulnerabilities confined to a third-party tap to its maintainers.
+
+Tap trust does not cover local Git configuration or hooks in a copied repository. If you receive a tap as an archive or filesystem copy containing a `.git` directory, [clone it with `git clone --no-local /path/to/tap clean-copy`](https://git-scm.com/docs/gitsecurityboundary) from outside the repository. Inspect only the new clone.
+
+### Download Checksums
+
+If a checksum mismatch stops an installation, Homebrew has rejected the download as intended. Some casks explicitly disable checksum verification with [`sha256 :no_check`](https://docs.brew.sh/Cask-Cookbook#special-value-no_check). Report it privately if Homebrew accepts a download that fails a required integrity check.
 
 ### Malicious or Vulnerable Upstream Software
 
-Malware, unwanted behaviour, vulnerable upstream releases, malicious install scripts, vulnerable casks or dangerous upstream build systems are not Homebrew security issues by themselves. Homebrew packages third-party software selected by users; removal or metadata changes for problematic packages should be handled in public issues or pull requests.
+Malware, unwanted behaviour, vulnerable upstream releases, malicious install scripts, vulnerable casks or dangerous upstream build systems are not Homebrew security issues by themselves. Request routine package updates, removals or URL corrections in the relevant tap's public issues or pull requests. If an attacker could take over a download URL and distribute malicious software through an official Homebrew package, report that risk privately.
 
 ### Antivirus and VirusTotal Detections
 
@@ -94,6 +112,8 @@ Security vulnerabilities in software used by but not written by Homebrew are not
 
 A report requiring the attacker to control the same user account, administrator account, shell startup files, `PATH`, Homebrew prefix, cache, lock files or repository checkout is not a security issue. Homebrew cannot defend against code already running with the user's privileges. Running `brew` with `sudo` explicitly extends trust in the prefix owner and anyone else who can modify Homebrew's code to root privileges.
 
+For example, replacing a file in a cache you already control does not demonstrate that a download server can bypass checksum verification. Explain what access the attacker needs and what additional access they gain.
+
 ### Unsupported Configurations
 
 Bugs that only affect Tier 2, Tier 3 or unsupported configurations described in [Support Tiers](https://docs.brew.sh/Support-Tiers) are not security issues unless they also affect Tier 1 configurations. This includes shared multi-user Homebrew installations, non-default prefixes that require source builds, unsupported operating systems, unsupported architectures, deprecated or disabled formulae, `--HEAD` installs and Homebrew installations managed by wrappers such as Nix.
@@ -104,6 +124,8 @@ Bugs in software after Homebrew has installed it are not Homebrew security issue
 
 This includes launching software through Homebrew commands or registering it to run automatically. Running package-provided commands with the privileges the user requested, including root, is not a Homebrew security vulnerability by itself. Homebrew's build sandbox does not confine software run this way.
 
+For example, `sudo brew services start` runs the service as root unless configured otherwise. This requires trusting the package's service definition and the program it starts, as well as the Homebrew prefix owner.
+
 ### Local Denial of Service and Resource Exhaustion
 
 Crashes, exceptions, hangs, high CPU usage, disk consumption or memory growth are not security issues when they only stop the current command or require attacker-controlled command-line input, configuration, package metadata from untrusted sources or local files. Report them publicly as quality bugs.
@@ -112,9 +134,15 @@ Crashes, exceptions, hangs, high CPU usage, disk consumption or memory growth ar
 
 Documentation not matching behaviour is not a security issue unless the documented behaviour is a security guarantee that users or callers can reasonably rely on. Otherwise, report the mismatch publicly as a documentation or behaviour bug.
 
+### Local MCP Clients
+
+A local client that starts [`brew mcp-server`](https://docs.brew.sh/MCP-Server) can already run `brew` as the same user. It can call tools over standard input and output without a separate login. An MCP tool's [`readOnlyHint`](https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/) describes its intended behaviour. It does not sandbox commands on the user's `PATH`. A bypass of Homebrew's tap trust checks remains in scope.
+
 ### Homebrew Websites and Hosted Services
 
 Issues that only affect brew.sh websites, brew.sh domain SPF configuration, nominal clickjacking on static GitHub Pages websites or third-party hosted web services Homebrew relies on but does not run are not Homebrew security issues. Examples of third-party hosted services include GitHub and GitHub Pages. InfluxDB analytics and other Homebrew-run infrastructure remain in scope.
+
+Homebrew clients can submit [anonymous analytics](https://docs.brew.sh/Analytics) by design. The ability to submit an event alone does not demonstrate unauthorised access to private data or administrative functions.
 
 ## Conduct
 
