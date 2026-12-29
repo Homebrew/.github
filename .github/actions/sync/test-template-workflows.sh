@@ -50,7 +50,9 @@ steps = YAML.load_file(ARGV.fetch(0)).fetch("jobs").fetch("manage").fetch("steps
 step = steps.find { |item| item["name"] == ARGV.fetch(1) }
 abort "Missing step: #{ARGV.fetch(1)}" unless step
 env = step.fetch("env", {}).transform_values do |value|
-  abort "Unexpected environment binding: #{value}" unless value == "${{ github.event.issue.title }}"
+  if !["${{ github.event.issue.title }}", "${{ github.event.issue.author_association }}"].include?(value)
+    abort "Unexpected environment binding: #{value}"
+  end
 
   ENV.fetch("MOCK_ISSUE_TITLE")
 end
