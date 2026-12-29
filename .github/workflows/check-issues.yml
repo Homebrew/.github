@@ -84,7 +84,14 @@ jobs:
         id: template
         env:
           ISSUE_TITLE: ${{ github.event.issue.title }}
+          AUTHOR_ASSOCIATION: ${{ github.event.issue.author_association }}
         run: |
+          # Allow members and owners to create issues without a template (f.e. tracking issues)
+          if [[ "${AUTHOR_ASSOCIATION}" == "MEMBER" || "${AUTHOR_ASSOCIATION}" == "OWNER" ]]; then
+            echo "complete_template=true" >>"${GITHUB_OUTPUT:?}"
+            exit 0
+          fi
+
           # Released apps attach a crash report instead of filling in the issue form.
           if [[ "${GITHUB_REPOSITORY}" == "Homebrew/BrewUI" &&
                 "${ISSUE_TITLE}" == "Crash: "* ]] &&
